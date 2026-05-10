@@ -114,7 +114,9 @@ class VoiceMemoExporter:
         """Query all memos from the database and convert them into Memo objects."""
         async with (
             aiosqlite.connect(self.db_path) as conn,
-            conn.execute("SELECT * FROM ZCLOUDRECORDING WHERE ZPATH IS NOT NULL ORDER BY ZDATE") as cursor,
+            conn.execute(
+                "SELECT * FROM ZCLOUDRECORDING WHERE ZPATH IS NOT NULL ORDER BY ZDATE"
+            ) as cursor,
         ):
             rows = await cursor.fetchall()
             columns = [description[0] for description in cursor.description]

@@ -6,9 +6,7 @@ from vmexport.exporter import VoiceMemoExporter
 
 async def async_main():
     parser = argparse.ArgumentParser(description="Export audio files from macOS Voice Memo App.")
-    parser.add_argument(
-        "-s", "--source", type=str, help="Path to the Voice Memos source directory"
-    )
+    parser.add_argument("-s", "--source", type=str, help="Path to the Voice Memos source directory")
     parser.add_argument("-o", "--output", type=str, help="Path to the export folder")
     parser.add_argument(
         "-f",

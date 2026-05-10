@@ -39,9 +39,11 @@ def test_get_default_source_path_pre_sonoma():
 
 
 def test_get_default_source_path_non_macos():
-    with patch("vmexport.exporter.platform.system", return_value="Linux"):
-        with pytest.raises(OSError, match="macOS only"):
-            VoiceMemoExporter._get_default_source_path()
+    with (
+        patch("vmexport.exporter.platform.system", return_value="Linux"),
+        pytest.raises(OSError, match="macOS only"),
+    ):
+        VoiceMemoExporter._get_default_source_path()
 
 
 @pytest.mark.asyncio
