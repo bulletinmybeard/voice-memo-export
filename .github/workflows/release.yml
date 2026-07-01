@@ -46,6 +46,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Python
+        id: setup-python
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -102,6 +103,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Python
+        id: setup-python
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -173,100 +175,91 @@ jobs:
           VERSION="${VERSION#v}"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
 
-      - name: Generate comprehensive release notes
+      - name: Generate release notes
         id: changelog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          REPO: ${{ github.repository }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          TAG="${{ steps.tag.outputs.name }}"
-          REPO="${{ github.repository }}"
-          BACKTICKS='```'
+          # Flag-based extraction: print lines between "## [VERSION]" and the
+          # next "## [" header, excluding both. A range expression (/a/,/b/)
+          # breaks here because the header line matches both patterns and
+          # collapses the range to one line.
+          CHANGELOG_SECTION=$(awk -v hdr="## [${VERSION}]" 'index($0, hdr) == 1 {found=1; next} /^## \[/{found=0} found' CHANGELOG.md || echo "")
+          echo "DEBUG: extracted changelog length: ${#CHANGELOG_SECTION}"
 
-          # Extract changelog section for this version
-          CHANGELOG_SECTION=$(awk "/^## \[${VERSION}\]/{found=1; next} /^## \[/{found=0} found" CHANGELOG.md || echo "")
-
-          echo "DEBUG: Extracted changelog section length: ${#CHANGELOG_SECTION}"
+          HAS_BREAKING_CHANGES=false
+          if [ -n "$CHANGELOG_SECTION" ] && echo "$CHANGELOG_SECTION" | grep -qi "breaking change"; then
+            HAS_BREAKING_CHANGES=true
+          fi
 
           CHECKSUMS=$(cat dist/checksums.txt || echo "")
 
-          # Check if we have changelog content
           if [ -n "$CHANGELOG_SECTION" ] && [ "${#CHANGELOG_SECTION}" -gt 10 ]; then
-            HAS_BREAKING_CHANGES=$(echo "$CHANGELOG_SECTION" | grep -qi "breaking change" && echo "true" || echo "false")
-
-            cat > release_notes.md <<EOF
-          ## Installation
-
-          ${BACKTICKS}bash
-          pipx install voice-memo-export
-          ${BACKTICKS}
-
-          ## Distribution Links
-
-          | Platform | Link |
-          |----------|------|
-          | **PyPI** | [voice-memo-export v${VERSION}](https://pypi.org/project/voice-memo-export/${VERSION}/) |
-          | **Documentation** | [README](https://github.com/${REPO}#readme) |
-
-          ## What's Changed
-
-          ${CHANGELOG_SECTION}
-
-          EOF
+            {
+              echo "## Installation"
+              echo ""
+              echo '```bash'
+              echo "pipx install voice-memo-export"
+              echo '```'
+              echo ""
+              echo "## Distribution Links"
+              echo ""
+              echo "| Platform | Link |"
+              echo "|----------|------|"
+              echo "| **PyPI** | [voice-memo-export v${VERSION}](https://pypi.org/project/voice-memo-export/${VERSION}/) |"
+              echo "| **Documentation** | [README](https://github.com/${REPO}#readme) |"
+              echo "| **Changelog** | [CHANGELOG.md](https://github.com/${REPO}/blob/master/CHANGELOG.md) |"
+              echo ""
+              echo "## What's Changed"
+              echo ""
+              printf '%s\n' "$CHANGELOG_SECTION"
+            } > release_notes.md
 
             if [ "$HAS_BREAKING_CHANGES" = "true" ]; then
-              cat >> release_notes.md <<EOF
-
-          ## Upgrade Notes
-
-          This release contains breaking changes. Please review the changelog above before upgrading.
-
-          EOF
+              {
+                echo ""
+                echo "## Upgrade Notes"
+                echo ""
+                echo "This release contains breaking changes. Please review before upgrading."
+              } >> release_notes.md
             fi
 
+            {
+              echo ""
+              echo "## Package Checksums (SHA256)"
+              echo ""
+              echo "| File | SHA256 |"
+              echo "|------|--------|"
+            } >> release_notes.md
+
+            echo "$CHECKSUMS" | while read -r hash filename; do
+              [ -n "$hash" ] && echo "| \`${filename}\` | \`${hash}\` |" >> release_notes.md
+            done
+
+            {
+              echo ""
+              echo "## Assets"
+              echo ""
+              echo "This release includes:"
+              echo "- **Python Wheel** (\`.whl\`) - Universal wheel for all platforms"
+              echo "- **Source Distribution** (\`.tar.gz\`) - Complete source code with all files"
+              echo ""
+              echo "---"
+              echo ""
+              echo "**Full Changelog**: https://github.com/${REPO}/blob/master/CHANGELOG.md"
+              echo ""
+              echo "**First time using voice-memo-export?** Check out the [Quick Start Guide](https://github.com/${REPO}#readme)"
+            } >> release_notes.md
           else
-            # Fallback if no changelog section found
-            cat > release_notes.md <<EOF
-          ## Installation
-
-          ${BACKTICKS}bash
-          pipx install voice-memo-export
-          ${BACKTICKS}
-
-          ## Release Notes
-
-          Release version ${VERSION}
-
-          See full changelog at: https://github.com/${REPO}/blob/master/CHANGELOG.md
-
-          EOF
+            {
+              echo "## Release ${VERSION}"
+              echo ""
+              echo "See the full changelog: https://github.com/${REPO}/blob/master/CHANGELOG.md"
+            } > release_notes.md
           fi
 
-          # Add checksums table
-          cat >> release_notes.md <<'CHECKSUMS_HEADER'
-
-          ## Package Checksums (SHA256)
-
-          | File | SHA256 |
-          |------|--------|
-          CHECKSUMS_HEADER
-
-          echo "$CHECKSUMS" | while read -r hash filename; do
-            [ -n "$hash" ] && printf '| `%s` | `%s` |\n' "$filename" "$hash" >> release_notes.md
-          done
-
-          # Add footer
-          cat >> release_notes.md <<EOF
-
-          ---
-
-          **Full Changelog**: https://github.com/${REPO}/blob/master/CHANGELOG.md
-
-          **First time using voice-memo-export?** Check out the [Quick Start Guide](https://github.com/${REPO}#readme)
-          EOF
-
-          # Remove leading whitespace from heredoc content
-          sed -i 's/^          //' release_notes.md
-
-          echo "DEBUG: Final release notes:"
+          echo "DEBUG: final release notes:"
           cat release_notes.md
 
       - name: Create GitHub Release

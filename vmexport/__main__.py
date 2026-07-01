@@ -1,7 +1,7 @@
 import argparse
 import asyncio
 
-from vmexport.exporter import VoiceMemoExporter
+from vmexport.exporter import DEFAULT_EXPORT_NAME_FORMAT, VoiceMemoExporter
 
 
 async def async_main():
@@ -12,8 +12,7 @@ async def async_main():
         "-f",
         "--format",
         type=str,
-        default="{{ ZDATE.strftime('%Y%m%d%H%M%S') }}_"
-        "{{ ZENCRYPTEDTITLE|replace(' ', '_') }}_{{ ZUNIQUEID }}",
+        default=DEFAULT_EXPORT_NAME_FORMAT,
         help="Jinja2 template for exported filenames. Available variables: "
         "ZENCRYPTEDTITLE, ZCUSTOMLABEL, ZDATE, ZDURATION, ZUNIQUEID. "
         "Date formatting: {{ZDATE.strftime('%%Y%%m%%d')}}",

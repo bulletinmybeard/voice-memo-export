@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.3.0] - 2026-07-01
+
+### Fixed
+
+- Fix duplicate memo rows printed on every export run
+- Skip re-exporting memos when the destination file already exists
+- Align CLI and programmatic default filename formats
+- Fix CI Poetry cache keys (`id: setup-python` on setup steps)
+- Log export-directory creation at info level instead of error
+- Remove unused dependencies (`python-dateutil`, `psutil`, `pydantic-settings`)
+
+### Changed
+
+- Use explicit SQL column list instead of `SELECT *`
+- Reuse a single Jinja2 environment across memo exports
+- Replace deprecated `memo.dict()` with `model_dump()`
+- Add export summary counts (exported / skipped / errors)
+- Improve release workflow changelog extraction and verification
+
 ## [0.2.0] - 2026-05-10
 
 ### Fixed
