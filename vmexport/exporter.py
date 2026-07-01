@@ -13,10 +13,29 @@ from jinja2 import Environment
 from pydantic import BaseModel, Field
 from slugify import slugify
 
+DEFAULT_EXPORT_NAME_FORMAT = (
+    "{{ZDATE.strftime('%Y%m%d%H%M%S')}}_{{ZENCRYPTEDTITLE|replace(' ', '_')}}_{{ZUNIQUEID}}"
+)
 
-def slugify_filter(value):
-    return slugify(value)
-
+MEMO_COLUMNS = (
+    "Z_PK",
+    "Z_ENT",
+    "Z_OPT",
+    "ZFLAGS",
+    "ZFOLDER",
+    "ZDATE",
+    "ZDURATION",
+    "ZEVICTIONDATE",
+    "ZLOCALDURATION",
+    "ZCUSTOMLABEL",
+    "ZCUSTOMLABELFORSORTING",
+    "ZENCRYPTEDTITLE",
+    "ZPATH",
+    "ZUNIQUEID",
+    "ZPLAYBACKPOSITION",
+    "ZSILENCEREMOVERENABLED",
+    "ZPLAYBACKRATE",
+)
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -29,7 +48,7 @@ class Memo(BaseModel):
     Z_ENT: int
     Z_OPT: int
     ZFLAGS: int
-    ZFOLDER: str | None
+    ZFOLDER: int | str | None
     ZDATE: float
     ZDURATION: float
     ZEVICTIONDATE: float | None
@@ -52,7 +71,7 @@ class Memo(BaseModel):
 
 
 class VoiceMemoExporter:
-    default_export_name_format: str = "{{ZDATE.strftime('%Y%m%d%H%M%S')}}_{{ZENCRYPTEDTITLE}}"
+    default_export_name_format: str = DEFAULT_EXPORT_NAME_FORMAT
 
     def __init__(
         self,
@@ -65,6 +84,10 @@ class VoiceMemoExporter:
         self.export_path = export_path or os.path.expanduser("~/Voice Memos Export")
         self.db_path = os.path.join(self.source_path, "CloudRecordings.db")
 
+        self._jinja_env = Environment(autoescape=False)  # noqa: S701 — filenames, not HTML
+        self._jinja_env.filters["slugify"] = slugify
+        self._filename_template = self._jinja_env.from_string(self.export_name_format)
+
         self._validate_paths()
 
     @staticmethod
@@ -75,7 +98,8 @@ class VoiceMemoExporter:
             raise OSError("This script is designed to run on macOS only.")
 
         mac_version = platform.mac_ver()[0]
-        if int(mac_version.split(".")[0]) >= 14:
+        major_version = int(mac_version.split(".")[0]) if mac_version else 0
+        if major_version >= 14:
             return os.path.join(
                 home,
                 "Library",
@@ -83,14 +107,13 @@ class VoiceMemoExporter:
                 "group.com.apple.VoiceMemos.shared",
                 "Recordings",
             )
-        else:
-            return os.path.join(
-                home,
-                "Library",
-                "Application Support",
-                "com.apple.voicememos",
-                "Recordings",
-            )
+        return os.path.join(
+            home,
+            "Library",
+            "Application Support",
+            "com.apple.voicememos",
+            "Recordings",
+        )
 
     def _validate_paths(self) -> None:
         logger.debug("Source Path: %r", self.source_path)
@@ -103,30 +126,29 @@ class VoiceMemoExporter:
         if not os.path.exists(self.export_path):
             try:
                 os.makedirs(self.export_path, exist_ok=True)
-                logger.error(
-                    "Export path does not exist: %r. Attempting to create it",
-                    self.export_path,
-                )
-            except Exception:
-                raise FileNotFoundError(f"Export path does not exist: {self.export_path}") from None
+                logger.info("Created export path: %r", self.export_path)
+            except OSError as exc:
+                raise FileNotFoundError(
+                    f"Export path does not exist and could not be created: {self.export_path}"
+                ) from exc
 
     async def query_all_memos(self) -> list[Memo]:
         """Query all memos from the database and convert them into Memo objects."""
+        column_list = ", ".join(MEMO_COLUMNS)
+        query = f"SELECT {column_list} FROM ZCLOUDRECORDING WHERE ZPATH IS NOT NULL ORDER BY ZDATE"  # noqa: S608
+
         async with (
             aiosqlite.connect(self.db_path) as conn,
-            conn.execute(
-                "SELECT * FROM ZCLOUDRECORDING WHERE ZPATH IS NOT NULL ORDER BY ZDATE"
-            ) as cursor,
+            conn.execute(query) as cursor,
         ):
             rows = await cursor.fetchall()
-            columns = [description[0] for description in cursor.description]
 
         return [
             Memo(
-                **dict(zip(columns, row, strict=False)),
-                source_path=os.path.join(self.source_path, row[columns.index("ZPATH")]),
+                **dict(zip(MEMO_COLUMNS, row, strict=True)),
+                source_path=os.path.join(self.source_path, row[MEMO_COLUMNS.index("ZPATH")]),
                 target_path="",
-                date=datetime.fromtimestamp(row[columns.index("ZDATE")] + 978307200.825232),
+                date=datetime.fromtimestamp(row[MEMO_COLUMNS.index("ZDATE")] + 978307200.825232),
             )
             for row in rows
         ]
@@ -137,31 +159,56 @@ class VoiceMemoExporter:
         name = name.strip(". ")
         return name
 
+    @staticmethod
+    def _files_identical(path_a: str, path_b: str) -> bool:
+        """Best-effort check whether an export already exists for this source file."""
+        try:
+            return os.path.getsize(path_a) == os.path.getsize(path_b)
+        except OSError:
+            return False
+
+    def _resolve_target_path(self, new_filename: str, source_path: str) -> tuple[str, str | None]:
+        """Return target path and 'Skipped' when an identical export already exists."""
+        base_target = os.path.join(self.export_path, f"{new_filename}.m4a")
+        if os.path.exists(base_target) and self._files_identical(source_path, base_target):
+            return base_target, "Skipped"
+
+        target_path = base_target
+        counter = 1
+        while os.path.exists(target_path):
+            suffixed = os.path.join(self.export_path, f"{new_filename}_{counter}.m4a")
+            if self._files_identical(source_path, suffixed):
+                return suffixed, "Skipped"
+            target_path = suffixed
+            counter += 1
+
+        return target_path, None
+
     async def export_memo(self, memo: Memo) -> Memo:
         """Export a memo to the export path."""
         if not os.path.exists(memo.source_path):
             memo.status = f"Error: Source file not found: {os.path.basename(memo.source_path)}"
             return memo
 
-        context = memo.dict()
+        context = memo.model_dump()
         context["ZDATE"] = memo.get_formatted_date()
 
-        env = Environment(autoescape=False)  # noqa: S701 — generating filenames, not HTML
-        env.filters["slugify"] = slugify
-
-        template = env.from_string(self.export_name_format)
-        new_filename = template.render(context)
+        new_filename = self._filename_template.render(context)
         new_filename = self._sanitize_filename(new_filename)
+        if not new_filename:
+            memo.status = "Error: Filename template produced an empty name"
+            return memo
 
-        base_target = os.path.join(self.export_path, f"{new_filename}.m4a")
-        memo.target_path = base_target
-        counter = 1
-        while os.path.exists(memo.target_path):
-            memo.target_path = os.path.join(self.export_path, f"{new_filename}_{counter}.m4a")
-            counter += 1
+        memo.target_path, skip_status = self._resolve_target_path(new_filename, memo.source_path)
+        if skip_status == "Skipped":
+            memo.status = "Skipped"
+            return memo
 
         if not os.access(os.path.dirname(memo.target_path), os.W_OK):
-            memo.status = f"Error: Permission denied for target directory: {os.path.dirname(memo.target_path)}"
+            memo.status = (
+                f"Error: Permission denied for target directory: "
+                f"{os.path.dirname(memo.target_path)}"
+            )
             return memo
 
         try:
@@ -184,12 +231,7 @@ class VoiceMemoExporter:
         """Process and export all memos in the database."""
         memos = await self.query_all_memos()
         tasks = [self.export_memo(memo) for memo in memos]
-        exported_memos = await asyncio.gather(*tasks)
-
-        for memo in exported_memos:
-            await self.print_memo_row(memo)
-
-        return exported_memos
+        return await asyncio.gather(*tasks)
 
     @staticmethod
     def format_duration(duration: float) -> str:
@@ -203,8 +245,8 @@ class VoiceMemoExporter:
             return path
         return "..." + path[-(length - 3) :]
 
-    async def print_memo_row(self, memo: Memo) -> None:
-        """Prints a formatted row for a memo in the export."""
+    def print_memo_row(self, memo: Memo) -> None:
+        """Print a formatted row for a memo in the export."""
         date_str = memo.date.strftime("%Y-%m-%d %H:%M:%S")
         duration_str = self.format_duration(memo.ZDURATION)
         source_file = os.path.basename(memo.source_path)
@@ -216,6 +258,9 @@ class VoiceMemoExporter:
         if memo.status == "Exported!":
             status_symbol = "✓"
             status_color = Fore.GREEN
+        elif memo.status == "Skipped":
+            status_symbol = "○"
+            status_color = Fore.YELLOW
         elif memo.status.startswith("Warning:"):
             status_symbol = "!"
             status_color = Fore.YELLOW
@@ -236,7 +281,7 @@ class VoiceMemoExporter:
         )
         print(main_line)
 
-        if memo.status not in ["Exported!", "Pending"]:
+        if memo.status not in ["Exported!", "Pending", "Skipped"]:
             error_message = memo.status.replace("Error: ", "").replace("Warning: ", "")
             print(f"{status_color} └─ {error_message}{Style.RESET_ALL}")
 
@@ -247,7 +292,15 @@ class VoiceMemoExporter:
         exported_memos = await self.export_all_memos()
 
         for memo in exported_memos:
-            await self.print_memo_row(memo)
+            self.print_memo_row(memo)
+
+        exported_count = sum(1 for memo in exported_memos if memo.status == "Exported!")
+        skipped_count = sum(1 for memo in exported_memos if memo.status == "Skipped")
+        error_count = len(exported_memos) - exported_count - skipped_count
 
         print(f"\nExport complete. {len(exported_memos)} memos processed.")
+        print(f"  Exported: {exported_count}")
+        print(f"  Skipped:  {skipped_count}")
+        if error_count:
+            print(f"  Errors:   {error_count}")
         print(f"Exported to: {self.export_path}")

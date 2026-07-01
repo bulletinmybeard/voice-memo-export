@@ -32,7 +32,7 @@ The script is **non-destructive**: original recordings in the Voice Memos librar
 
 - macOS Monterey (12) or later
 - Python 3.12 or higher
-- Poetry 1.8.0 or higher
+- Poetry 2.1.0 or higher
 - **Full Disk Access** granted to your terminal application (see below)
 
 ### Granting Full Disk Access
@@ -104,7 +104,7 @@ poetry run vmexport --help
 
 Exported files keep their original `.m4a` extension; no transcoding is performed. The extension is appended automatically, so your `--format` template should describe the filename stem only (no `.m4a` needed).
 
-If a file with the same name already exists at the destination, it's skipped. This makes incremental exports safe: run the command again later and only new memos are copied.
+If an identical export already exists at the destination (matched by file size), it is skipped and shown as `[○]`. This makes incremental exports safe: run the command again later and only new memos are copied. When two memos produce the same filename, a numeric suffix (`_1`, `_2`, …) is used automatically.
 
 ## Filename format
 
