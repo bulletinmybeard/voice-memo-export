@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "voice-memo-export"
-version = "0.2.0"
+version = "0.3.0"
 description = "A Python tool for exporting Apple Voice Memos effortlessly. Provides a simple solution to back up your voice memos."
 authors = ["Robin Schulz <bulletinmybeard@gmail.com>"]
 license = "MIT"
